@@ -92,3 +92,27 @@ That listener count should also grow as items are added to the bag.
 A memory leak is when an app keeps references to data that should have been cleaned up. In this demo, every add-to-bag click intentionally keeps a product snapshot, a bag snapshot, a `3 MB` buffer, and an event listener alive for as long as the page remains open.
 
 Reloading the page resets the leak because the JavaScript runtime starts fresh.
+
+## Controlled PagerDuty Crash
+
+The demo also includes a controlled crash path for PagerDuty.
+
+After `5` add-to-bag clicks, the storefront calls:
+
+```txt
+POST /api/demo-crash
+```
+
+The request body includes:
+
+```json
+{
+  "leakCount": 5,
+  "retainedBytes": 15728640,
+  "threshold": 5
+}
+```
+
+The server route reads `PAGERDUTY_ROUTING_KEY`, sends a PagerDuty Events API v2 trigger, and then intentionally throws an error. The storefront then throws a React render error so the crash is visible during the demo.
+
+If `PAGERDUTY_ROUTING_KEY` is missing, the route returns a clear `500` response explaining that the key is not configured.

@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 type Product = {
   id: string;
@@ -42,6 +42,7 @@ declare global {
 }
 
 const leakedAdditions: LeakedAddition[] = [];
+const CRASH_THRESHOLD = 5;
 
 const products: Product[] = [
   {
@@ -157,10 +158,19 @@ function leakBagAddition(product: Product, nextBag: BagLine[]) {
   return leakedAdditions.length;
 }
 
+function getRetainedLeakBytes() {
+  return leakedAdditions.reduce(
+    (total, item) => total + item.retainedBuffer.byteLength,
+    0,
+  );
+}
+
 export default function Home() {
   const [bag, setBag] = useState<BagLine[]>([]);
   const [isBagOpen, setIsBagOpen] = useState(false);
   const [leakCount, setLeakCount] = useState(0);
+  const [crashReason, setCrashReason] = useState("");
+  const hasTriggeredCrash = useRef(false);
 
   const bagCount = useMemo(
     () => bag.reduce((total, line) => total + line.quantity, 0),
@@ -176,7 +186,7 @@ export default function Home() {
     [bag],
   );
 
-  function addToBag(product: Product) {
+  async function addToBag(product: Product) {
     const existing = bag.find((line) => line.product.id === product.id);
     const nextBag = existing
       ? bag.map((line) =>
@@ -186,9 +196,41 @@ export default function Home() {
         )
       : [...bag, { product, quantity: 1 }];
 
+    const retainedCount = leakBagAddition(product, nextBag);
+
     setBag(nextBag);
-    setLeakCount(leakBagAddition(product, nextBag));
+    setLeakCount(retainedCount);
     setIsBagOpen(true);
+
+    if (retainedCount >= CRASH_THRESHOLD && !hasTriggeredCrash.current) {
+      hasTriggeredCrash.current = true;
+      await triggerDemoCrash(retainedCount, getRetainedLeakBytes());
+      setCrashReason(
+        `Memory leak threshold reached after ${retainedCount} bag additions.`,
+      );
+    }
+  }
+
+  async function triggerDemoCrash(retainedCount: number, retainedBytes: number) {
+    try {
+      await fetch("/api/demo-crash", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          leakCount: retainedCount,
+          retainedBytes,
+          threshold: CRASH_THRESHOLD,
+        }),
+      });
+    } catch (error) {
+      console.error("Demo crash trigger request failed.", error);
+    }
+  }
+
+  if (crashReason) {
+    throw new Error(`Controlled PagerDuty demo crash: ${crashReason}`);
   }
 
   return (
