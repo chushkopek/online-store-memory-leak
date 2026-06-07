@@ -45,6 +45,11 @@ export async function POST(request: Request) {
 
   const twilioResponse = await startTwilioCall(config);
   if (!twilioResponse.ok) {
+    console.error("Twilio rejected outbound call request", {
+      status: twilioResponse.status,
+      body: twilioResponse.body,
+    });
+
     return Response.json(
       {
         ok: false,
