@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 
 type Product = {
   id: string;
@@ -21,28 +21,6 @@ type BagLine = {
   quantity: number;
 };
 
-type LeakedAddition = {
-  productSnapshot: Product;
-  bagSnapshot: Array<{
-    id: string;
-    name: string;
-    quantity: number;
-    lineTotal: number;
-  }>;
-  retainedBuffer: Uint8Array;
-  addedAt: string;
-  marker: string;
-  leakedListener: EventListener;
-};
-
-declare global {
-  interface Window {
-    __pepperRoasterLeak?: LeakedAddition[];
-  }
-}
-
-const leakedAdditions: LeakedAddition[] = [];
-const CRASH_THRESHOLD = 5;
 const API_BASE_URL = process.env.NEXT_PUBLIC_CHUSHKOPEK_API_URL;
 
 const products: Product[] = [
@@ -113,65 +91,9 @@ function formatPrice(value: number) {
   }).format(value);
 }
 
-function cloneProduct(product: Product): Product {
-  return {
-    ...product,
-    includes: [...product.includes],
-    specs: [...product.specs],
-  };
-}
-
-function leakBagAddition(product: Product, nextBag: BagLine[]) {
-  if (typeof window === "undefined") {
-    return leakedAdditions.length;
-  }
-
-  const retainedBuffer = new Uint8Array(3 * 1024 * 1024);
-  retainedBuffer.fill(product.id.charCodeAt(0));
-
-  const payload = {
-    productSnapshot: cloneProduct(product),
-    bagSnapshot: nextBag.map((line) => ({
-      id: line.product.id,
-      name: line.product.name,
-      quantity: line.quantity,
-      lineTotal: line.product.price * line.quantity,
-    })),
-    retainedBuffer,
-    addedAt: new Date().toISOString(),
-    marker: `leaked-${product.id}-${leakedAdditions.length + 1}`,
-    leakedListener: (() => undefined) as EventListener,
-  };
-
-  const leakedListener: EventListener = () => {
-    if (payload.retainedBuffer[0] === 255) {
-      console.info(payload.marker);
-    }
-  };
-
-  payload.leakedListener = leakedListener;
-
-  // Intentional demo leak: this retained object and listener are never cleaned up.
-  window.addEventListener("pepper-roaster-bag-audit", leakedListener);
-  leakedAdditions.push(payload);
-  window.__pepperRoasterLeak = leakedAdditions;
-
-  return leakedAdditions.length;
-}
-
-function getRetainedLeakBytes() {
-  return leakedAdditions.reduce(
-    (total, item) => total + item.retainedBuffer.byteLength,
-    0,
-  );
-}
-
 export default function Home() {
   const [bag, setBag] = useState<BagLine[]>([]);
   const [isBagOpen, setIsBagOpen] = useState(false);
-  const [leakCount, setLeakCount] = useState(0);
-  const [crashReason, setCrashReason] = useState("");
-  const hasTriggeredCrash = useRef(false);
 
   const bagCount = useMemo(
     () => bag.reduce((total, line) => total + line.quantity, 0),
@@ -197,41 +119,39 @@ export default function Home() {
         )
       : [...bag, { product, quantity: 1 }];
 
-    const retainedCount = leakBagAddition(product, nextBag);
-
     setBag(nextBag);
-    setLeakCount(retainedCount);
     setIsBagOpen(true);
-
-    if (retainedCount >= CRASH_THRESHOLD && !hasTriggeredCrash.current) {
-      hasTriggeredCrash.current = true;
-      await triggerDemoCrash(retainedCount, getRetainedLeakBytes());
-      setCrashReason(
-        `Memory leak threshold reached after ${retainedCount} bag additions.`,
-      );
-    }
+    void recordCartActivity(product, nextBag);
   }
 
-  async function triggerDemoCrash(retainedCount: number, retainedBytes: number) {
+  async function recordCartActivity(product: Product, nextBag: BagLine[]) {
+    const line = nextBag.find((item) => item.product.id === product.id);
+    const nextBagCount = nextBag.reduce((total, item) => total + item.quantity, 0);
+    const nextSubtotal = nextBag.reduce(
+      (total, item) => total + item.product.price * item.quantity,
+      0,
+    );
+
     try {
-      await fetch(getApiUrl("/api/demo-crash"), {
+      await fetch(getApiUrl("/api/cart/activity"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          leakCount: retainedCount,
-          retainedBytes,
-          threshold: CRASH_THRESHOLD,
+          item: {
+            id: product.id,
+            name: product.name,
+            price: product.price,
+          },
+          quantity: line?.quantity ?? 1,
+          bagCount: nextBagCount,
+          subtotal: nextSubtotal,
         }),
       });
     } catch (error) {
-      console.error("Demo crash trigger request failed.", error);
+      console.error("Cart activity sync failed.", error);
     }
-  }
-
-  if (crashReason) {
-    throw new Error(`Controlled PagerDuty demo crash: ${crashReason}`);
   }
 
   return (
@@ -511,7 +431,7 @@ export default function Home() {
         <div className="mx-auto flex max-w-7xl flex-col justify-between gap-3 text-sm sm:flex-row">
           <p className="font-bold">Embercraft Pepper Roasters</p>
           <p className="text-[#d8c5aa]">
-            Frontend demo store with a deliberately retained bag-add leak.
+            Precision roasting gear for quiet weeknights and long grill-table dinners.
           </p>
         </div>
       </footer>
@@ -605,19 +525,6 @@ export default function Home() {
           </div>
 
           <div className="border-t border-[#2b2118]/10 p-5">
-            <div className="mb-4 rounded-lg border border-[#1f5f3f]/18 bg-[#eef6ec] p-3 text-sm">
-              <div className="flex items-center justify-between gap-3">
-                <span className="font-bold text-[#1f3528]">
-                  Debug retention
-                </span>
-                <span className="font-mono font-bold text-[#1f5f3f]">
-                  {leakCount}
-                </span>
-              </div>
-              <p className="mt-1 text-xs leading-5 text-[#526052]">
-                Inspect window.__pepperRoasterLeak after adding items.
-              </p>
-            </div>
             <div className="mb-4 flex items-center justify-between text-lg font-black">
               <span>Subtotal</span>
               <span className="font-mono">{formatPrice(subtotal)}</span>
@@ -626,7 +533,7 @@ export default function Home() {
               type="button"
               className="h-12 w-full rounded-md bg-[#c43a21] text-sm font-bold text-white transition hover:bg-[#d64c2f]"
             >
-              Checkout demo
+              Checkout
             </button>
           </div>
         </aside>
