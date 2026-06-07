@@ -43,6 +43,7 @@ declare global {
 
 const leakedAdditions: LeakedAddition[] = [];
 const CRASH_THRESHOLD = 5;
+const API_BASE_URL = process.env.NEXT_PUBLIC_CHUSHKOPEK_API_URL;
 
 const products: Product[] = [
   {
@@ -213,7 +214,7 @@ export default function Home() {
 
   async function triggerDemoCrash(retainedCount: number, retainedBytes: number) {
     try {
-      await fetch("/api/demo-crash", {
+      await fetch(getApiUrl("/api/demo-crash"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -632,4 +633,12 @@ export default function Home() {
       </div>
     </main>
   );
+}
+
+function getApiUrl(path: string) {
+  if (!API_BASE_URL) {
+    return path;
+  }
+
+  return new URL(path, API_BASE_URL).toString();
 }
